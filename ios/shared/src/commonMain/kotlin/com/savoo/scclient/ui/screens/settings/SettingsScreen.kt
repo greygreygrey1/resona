@@ -112,6 +112,10 @@ import com.savoo.scclient.data.repository.UpdateCheckResult
 import com.savoo.scclient.data.repository.UpdateRepository
 import com.savoo.scclient.player.OfflineTrackManager
 import com.savoo.scclient.player.TrackCache
+import com.savoo.scclient.player.LastFmScrobbler
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.material.icons.filled.MusicNote
 import com.savoo.scclient.ui.components.SwitchItem
 import com.savoo.scclient.ui.haptics.rememberHapticTick
 import com.savoo.scclient.ui.haptics.rememberHaptics
@@ -165,6 +169,28 @@ class SettingsViewModel(
     val isRefreshingClientId = _isRefreshingClientId.asStateFlow()
     private val _clientId = MutableStateFlow(clientIdProvider.cachedOrFallback())
     val clientId = _clientId.asStateFlow()
+    
+    private val lastFm = LastFmScrobbler(context)
+    private val _lastFmLoggedIn = MutableStateFlow(lastFm.isLoggedIn)
+    val lastFmLoggedIn = _lastFmLoggedIn.asStateFlow()
+    private val _lastFmBusy = MutableStateFlow(false)
+    val lastFmBusy = _lastFmBusy.asStateFlow()
+
+    fun lastFmLogin(username: String, password: String, onDone: (Boolean) -> Unit) {
+        if (_lastFmBusy.value) return
+        _lastFmBusy.value = true
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) { lastFm.login(username.trim(), password) }
+            _lastFmLoggedIn.value = lastFm.isLoggedIn
+            _lastFmBusy.value = false
+            onDone(ok)
+        }
+    }
+
+    fun lastFmLogout() {
+        lastFm.logout()
+        _lastFmLoggedIn.value = false
+    }
 
     init {
         calculateCacheSize()
@@ -474,6 +500,9 @@ fun SettingsScreen(
     var showAbout by remember { mutableStateOf(false) }
     var showKeepAndroidOpen by remember { mutableStateOf(false) }
     var showEula by remember { mutableStateOf(false) }
+        val lastFmLoggedIn by viewModel.lastFmLoggedIn.collectAsState()
+    val lastFmBusy by viewModel.lastFmBusy.collectAsState()
+    var showLastFmLogin by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
@@ -1319,7 +1348,34 @@ fun SettingsScreen(
                     )
                 }
             }
-
+            SettingsSectionCard {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            if (lastFmLoggedIn) viewModel.lastFmLogout() else showLastFmLogin = true
+                        }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.Filled.MusicNote,
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Last.fm scrobbling", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            if (lastFmLoggedIn) "Connected. Tap to sign out" else "Not connected. Tap to sign in",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+            
             SettingsSectionCard(title = stringResource(Res.string.settings_about)) {
                 Row(
                     modifier = Modifier
@@ -1402,7 +1458,56 @@ fun SettingsScreen(
             onDismiss = { showClientIdActions = false },
         )
     }
-
+    if (showLastFmLogin) {
+        var lfmUser by remember { mutableStateOf("") }
+        var lfmPass by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { if (!lastFmBusy) showLastFmLogin = false },
+            title = { Text("Connect to Last.fm") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Your password is only used once to sign in and is not saved.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    OutlinedTextField(
+                        value = lfmUser,
+                        onValueChange = { lfmUser = it },
+                        label = { Text("Username") },
+                        singleLine = true,
+                    )
+                    OutlinedTextField(
+                        value = lfmPass,
+                        onValueChange = { lfmPass = it },
+                        label = { Text("Password") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !lastFmBusy && lfmUser.isNotBlank() && lfmPass.isNotBlank(),
+                    onClick = {
+                        viewModel.lastFmLogin(lfmUser, lfmPass) { ok ->
+                            scope.launch {
+                                snackbarHostState.showSnackbar(
+                                    if (ok) "Connected to Last.fm" else "Last.fm login failed"
+                                )
+                            }
+                            if (ok) showLastFmLogin = false
+                        }
+                    }
+                ) { Text(if (lastFmBusy) "Signing in..." else "Sign in") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLastFmLogin = false }, enabled = !lastFmBusy) {
+                    Text(stringResource(Res.string.close))
+                }
+            },
+        )
+    }
+    
     if (showKeepAndroidOpen) {
         AlertDialog(
             onDismissRequest = { showKeepAndroidOpen = false },
