@@ -183,7 +183,10 @@ class PlayerController(
     private var listenEventJob: kotlinx.coroutines.Deferred<Long?>? = null
     private var listenSegmentStartRealtime: Long? = null
     private val minListenMsToRecord = 5_000L
-
+    private val lastFm = LastFmScrobbler(context)
+    private var listenTrack: Track? = null
+    private var listenStartEpochSec = 0L
+    private var nowPlayingSent = false
     companion object {
         const val MIN_PLAYBACK_SPEED = 0.5f
         const val MAX_PLAYBACK_SPEED = 2f
@@ -752,6 +755,10 @@ class PlayerController(
         listenTrackDurationMs = track.durationMs
         listenAccumulatedMs = 0L
         listenSegmentStartRealtime = if (controller?.isPlaying == true) currentTimeMillis() else null
+                listenTrack = track
+        listenStartEpochSec = currentTimeMillis() / 1000
+        nowPlayingSent = false
+        if (controller?.isPlaying == true) sendNowPlaying()
         val event = PlayEvent(
             trackId = track.id,
             title = track.title,
@@ -767,10 +774,18 @@ class PlayerController(
         }
     }
 
-    private fun resumeListenSegment() {
+        private fun resumeListenSegment() {
         if (listenTrackId != null && listenSegmentStartRealtime == null) {
             listenSegmentStartRealtime = currentTimeMillis()
         }
+        sendNowPlaying()
+    }
+
+    private fun sendNowPlaying() {
+        val t = listenTrack ?: return
+        if (nowPlayingSent) return
+        nowPlayingSent = true
+        scope.launch(Dispatchers.IO) { lastFm.nowPlaying(t) }
     }
 
     private fun pauseListenSegment() {
@@ -779,13 +794,22 @@ class PlayerController(
         listenSegmentStartRealtime = null
     }
 
-    private fun flushListenSegment() {
+      private fun flushListenSegment() {
         pauseListenSegment()
         val trackId = listenTrackId
         val ms = listenAccumulatedMs
         val durationMs = listenTrackDurationMs
         val eventJob = listenEventJob
         listenEventJob = null
+
+        // Last.fm rule: track over 30s, listened to half of it or 4 minutes, whichever is first
+        val scrobbleTrack = listenTrack
+        if (scrobbleTrack != null && durationMs > 30_000L && ms >= minOf(durationMs / 2, 240_000L)) {
+            val startedAt = listenStartEpochSec
+            scope.launch(Dispatchers.IO) { lastFm.scrobble(scrobbleTrack, startedAt) }
+        }
+        listenTrack = null
+
         if (trackId != null && eventJob != null) {
             val skipped = ms in 1 until SKIP_MAX_PLAYED_MS &&
                 (durationMs <= 0L || ms < durationMs * SKIP_MAX_PLAYED_FRACTION)
