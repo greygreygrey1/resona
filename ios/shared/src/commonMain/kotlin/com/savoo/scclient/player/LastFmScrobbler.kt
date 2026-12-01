@@ -17,7 +17,7 @@ class LastFmScrobbler(context: Context) {
     private val prefs = context.getSharedPreferences("lastfm", Context.MODE_PRIVATE)
     private val client = HttpClient()
     private val mutex = Mutex()
-
+    private val overrides = MetadataOverrides(context)
     private class Pending(val artist: String, val title: String, val ts: Long)
 
     private val sessionKey: String? get() = prefs.getString("sk", null)
@@ -57,6 +57,7 @@ class LastFmScrobbler(context: Context) {
 
     // SoundCloud titles are often "Artist - Song"; otherwise use the uploader's name.
     private fun split(track: Track): Pair<String, String> {
+        overrides.get(track.id)?.let { return it.artist to it.title }
         val parts = track.title.split(" - ", limit = 2)
         return if (parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank())
             parts[0].trim() to parts[1].trim()
