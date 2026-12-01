@@ -187,6 +187,12 @@ import com.savoo.scclient.data.repository.TimedCommentsRate
 import com.savoo.scclient.player.BulkDownloadProgress
 import com.savoo.scclient.player.PlaybackState
 import com.savoo.scclient.player.PlayerController
+import com.savoo.scclient.player.MetadataOverrides
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.filled.Edit
 import com.savoo.scclient.ui.haptics.rememberHapticTick
 import com.savoo.scclient.ui.haptics.rememberHaptics
 import com.savoo.scclient.ui.theme.buildPixelScheme
@@ -1000,6 +1006,10 @@ private fun PixelPlayerContent(
     val scope = rememberCoroutineScope()
     var panel by remember { mutableStateOf<PixelPanel?>(null) }
     var lastPanel by remember { mutableStateOf(PixelPanel.QUEUE) }
+        var showScrobbleEdit by remember { mutableStateOf(false) }
+    if (showScrobbleEdit) {
+        state.currentTrack?.let { ScrobbleInfoDialog(it) { showScrobbleEdit = false } }
+    }
     panel?.let { lastPanel = it }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showAddToPlaylist by remember { mutableStateOf(false) }
@@ -1720,6 +1730,12 @@ private fun PixelPlayerContent(
                         palette = palette,
                         active = state.loop != null,
                         onClick = { showOverflowMenu = false; panel = PixelPanel.LOOP },
+                    )
+                                        PixelMenuItem(
+                        icon = Icons.Filled.Edit,
+                        label = "Edit scrobble info",
+                        palette = palette,
+                        onClick = { showOverflowMenu = false; showScrobbleEdit = true },
                     )
                     PixelMenuItem(
                         icon = Icons.Filled.Share,
@@ -2505,6 +2521,10 @@ private fun ClassicPlayerContent(
     var showSpeed by remember { mutableStateOf(false) }
     var showSound by remember { mutableStateOf(false) }
     var showLoop by remember { mutableStateOf(false) }
+        var showScrobbleEdit by remember { mutableStateOf(false) }
+    if (showScrobbleEdit) {
+        state.currentTrack?.let { ScrobbleInfoDialog(it) { showScrobbleEdit = false } }
+    }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showAddToPlaylist by remember { mutableStateOf(false) }
     if (showAddToPlaylist) {
@@ -2798,6 +2818,11 @@ private fun ClassicPlayerContent(
                                 label = stringResource(Res.string.player_loop),
                                 active = state.loop != null,
                                 onClick = { showOverflowMenu = false; showLoop = true },
+                            )
+                                             ExpressiveMenuItem(
+                                icon = Icons.Filled.Edit,
+                                label = "Edit scrobble info",
+                                onClick = { showOverflowMenu = false; showScrobbleEdit = true },
                             )
                             ExpressiveMenuItem(
                                 icon = Icons.Filled.Share,
@@ -3367,4 +3392,60 @@ private fun ArtworkOrb(
             }
         }
     }
+}
+
+@Composable
+private fun ScrobbleInfoDialog(track: Track, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val overrides = remember { MetadataOverrides(context) }
+    val saved = remember(track.id) { overrides.get(track.id) }
+    // Same guess the scrobbler makes on its own: "Artist - Song" titles are split, otherwise the uploader is the artist.
+    val parts = track.title.split(" - ", limit = 2)
+    val dashed = parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()
+    var artist by remember(track.id) {
+        mutableStateOf(saved?.artist ?: if (dashed) parts[0].trim() else track.user.username)
+    }
+    var title by remember(track.id) {
+        mutableStateOf(saved?.title ?: if (dashed) parts[1].trim() else track.title)
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Edit scrobble info") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Changes only what is sent to Last.fm for this track. SoundCloud's own title is not changed.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                OutlinedTextField(
+                    value = artist,
+                    onValueChange = { artist = it },
+                    label = { Text("Artist") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
+                )
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("Title") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = artist.isNotBlank() && title.isNotBlank(),
+                onClick = { overrides.set(track.id, artist, title); onDismiss() },
+            ) { Text("Save") }
+        },
+        dismissButton = {
+            Row {
+                if (saved != null) {
+                    TextButton(onClick = { overrides.clear(track.id); onDismiss() }) { Text("Reset") }
+                }
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        },
+    )
 }
